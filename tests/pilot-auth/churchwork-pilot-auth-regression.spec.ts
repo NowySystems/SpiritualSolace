@@ -39,6 +39,7 @@ async function setup(page: Page, options: FixtureOptions = {}) {
     if(url.pathname==="/auth/v1/token") return options.failLogin ? reply(400,{code:"invalid_credentials",msg:"Invalid login credentials"}) : reply(200,fakeSession());
     if(url.pathname==="/auth/v1/signup") return reply(200,{user,session:null});
     if(url.pathname==="/auth/v1/recover") return reply(200,{});
+    if(url.pathname==="/auth/v1/logout") return reply(200,{});
     if(url.pathname==="/auth/v1/user") return reply(200,user);
     if(url.pathname==="/rest/v1/policy_acceptances") {
       if(method==="GET") {
@@ -146,4 +147,17 @@ test("successful write with incomplete verified read cannot unlock the workspace
   await page.getByRole("button",{name:"Accept and continue"}).click();
   await expect(page.getByText("Some acknowledgments are still missing. Review them and try again.")).toBeVisible();
   await expect(page.getByRole("heading",{name:"ChurchWork Admin",exact:true})).toHaveCount(0);
+});
+
+// A previously loaded Next Script must initialize the widget after sign-out.
+test("sign out and create-account remount the CAPTCHA without page reload",async({page})=>{
+  await setup(page,{alreadyAccepted:true});
+  await login(page);
+  await expect(page.getByRole("heading",{name:"ChurchWork Admin",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Sign out",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Sign in",exact:true})).toBeDisabled();
+  await page.getByRole("button",{name:"Need an account? Create one"}).click();
+  await expect(page.getByRole("button",{name:"Create pilot account"})).toBeDisabled();
+  await solve(page);
+  await expect(page.getByRole("button",{name:"Create pilot account"})).toBeEnabled();
 });

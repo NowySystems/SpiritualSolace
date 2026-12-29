@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { TurnstileChallenge } from "@/components/TurnstileChallenge";
 
 type PilotAuthGateProps = {
   children: (session: Session) => ReactNode;
@@ -31,6 +32,8 @@ export function PilotAuthGate({ children }: PilotAuthGateProps) {
   const [mode, setMode] = useState<AuthMode>("sign-in");
   const [status, setStatus] = useState("Checking session...");
   const [isBusy, setIsBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
 
   const isPasswordMode = mode !== "forgot-password";
 
@@ -60,35 +63,43 @@ export function PilotAuthGate({ children }: PilotAuthGateProps) {
     };
   }, [supabase]);
 
+  function resetCaptcha() {
+    setCaptchaToken(null);
+    setCaptchaResetKey((value) => value + 1);
+  }
+
+  function changeMode(nextMode: AuthMode) {
+    resetCaptcha();
+    setMode(nextMode);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isBusy) return;
+    if (!captchaToken) {
+      setStatus("Complete the security check before continuing.");
+      return;
+    }
+
     setIsBusy(true);
 
     try {
       if (mode === "forgot-password") {
         setStatus("Sending password reset email...");
         const redirectTo = `${window.location.origin}/pilot/reset-password`;
-        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
-
-        if (error) {
-          setStatus(authErrorMessage(error));
-          setIsBusy(false);
-          return;
-        }
-
-        setStatus("Check your email for the password reset link.");
-        setIsBusy(false);
+        const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo, captchaToken });
+        setStatus(error ? authErrorMessage(error) : "Check your email for the password reset link.");
         return;
       }
 
       setStatus(mode === "sign-in" ? "Signing in..." : "Creating account...");
-
-      const action = mode === "sign-in" ? supabase.auth.signInWithPassword : supabase.auth.signUp;
-      const { data, error } = await action.bind(supabase.auth)({ email, password });
+      const credentials = { email, password, options: { captchaToken } };
+      const { data, error } = mode === "sign-in"
+        ? await supabase.auth.signInWithPassword(credentials)
+        : await supabase.auth.signUp(credentials);
 
       if (error) {
         setStatus(authErrorMessage(error));
-        setIsBusy(false);
         return;
       }
 
@@ -100,9 +111,10 @@ export function PilotAuthGate({ children }: PilotAuthGateProps) {
       }
     } catch (error) {
       setStatus(authErrorMessage(error));
+    } finally {
+      resetCaptcha();
+      setIsBusy(false);
     }
-
-    setIsBusy(false);
   }
 
   async function handleSignOut() {
@@ -200,9 +212,10 @@ export function PilotAuthGate({ children }: PilotAuthGateProps) {
             This pilot is not for emergencies, medical records, diagnosis, symptoms, medication, treatment details, chart notes, clinical instructions, or insurance information.
           </div>
 
+          <TurnstileChallenge onToken={setCaptchaToken} resetKey={captchaResetKey} />
           <button
             type="submit"
-            disabled={isBusy}
+            disabled={isBusy || !captchaToken}
             className="w-full rounded-xl bg-[#173b2d] px-5 py-3 text-base font-bold text-white shadow-lg hover:bg-[#102b3a] disabled:opacity-60"
           >
             {submitLabel()}
@@ -213,14 +226,16 @@ export function PilotAuthGate({ children }: PilotAuthGateProps) {
           <div className="flex flex-col gap-2">
             <button
               type="button"
-              onClick={() => setMode(mode === "sign-up" ? "sign-in" : "sign-up")}
+              disabled={isBusy}
+              onClick={() => changeMode(mode === "sign-up" ? "sign-in" : "sign-up")}
               className="text-left font-bold text-[#173b2d] underline-offset-4 hover:underline"
             >
               {mode === "sign-up" ? "Already have an account? Sign in" : "Need an account? Create one"}
             </button>
             <button
               type="button"
-              onClick={() => setMode(mode === "forgot-password" ? "sign-in" : "forgot-password")}
+              disabled={isBusy}
+              onClick={() => changeMode(mode === "forgot-password" ? "sign-in" : "forgot-password")}
               className="text-left font-bold text-[#173b2d] underline-offset-4 hover:underline"
             >
               {mode === "forgot-password" ? "Back to sign in" : "Forgot password?"}

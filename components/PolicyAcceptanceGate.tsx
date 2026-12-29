@@ -22,17 +22,27 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState("Checking policy acknowledgments...");
   const [isBusy, setIsBusy] = useState(true);
+  const [hasVerifiedRead, setHasVerifiedRead] = useState(false);
+  const [readAttempt, setReadAttempt] = useState(0);
+
+  async function readAcceptances() {
+    return supabase
+      .from("policy_acceptances")
+      .select("policy_key, version")
+      .eq("user_id", session.user.id)
+      .in("version", [...new Set(requiredPilotPolicies.map((policy) => policy.version))]);
+  }
 
   useEffect(() => {
     let isMounted = true;
 
     async function loadAcceptances() {
       setIsBusy(true);
-      const { data, error } = await supabase
-        .from("policy_acceptances")
-        .select("policy_key, version")
-        .eq("user_id", session.user.id)
-        .eq("version", "pilot-safe-v1");
+      setHasVerifiedRead(false);
+      setAcceptedKeys(new Set());
+      setCheckedKeys(new Set());
+      setStatus("Checking policy acknowledgments...");
+      const { data, error } = await readAcceptances();
 
       if (!isMounted) return;
 
@@ -48,6 +58,7 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
 
       setAcceptedKeys(nextAccepted);
       setCheckedKeys(nextAccepted);
+      setHasVerifiedRead(true);
       setStatus("Review required pilot acknowledgments.");
       setIsBusy(false);
     }
@@ -57,7 +68,7 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
     return () => {
       isMounted = false;
     };
-  }, [session.user.id, supabase]);
+  }, [session.user.id, supabase, readAttempt]);
 
   const missingPolicies = requiredPilotPolicies.filter(
     (policy) => !acceptedKeys.has(`${policy.key}:${policy.version}`)
@@ -81,7 +92,7 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
   }
 
   async function acceptMissingPolicies() {
-    if (!allRequiredChecked || missingPolicies.length === 0) return;
+    if (isBusy || !hasVerifiedRead || !allRequiredChecked || missingPolicies.length === 0) return;
 
     setIsBusy(true);
     setStatus("Saving acknowledgments...");
@@ -93,7 +104,12 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
       user_agent: typeof navigator !== "undefined" ? navigator.userAgent : null
     }));
 
-    const { error } = await supabase.from("policy_acceptances").insert(rows);
+    // The unique key is (user_id, policy_key, version). Ignore an identical
+    // acceptance recorded by another tab; never overwrite its audit metadata.
+    const { error } = await supabase.from("policy_acceptances").upsert(rows, {
+      onConflict: "user_id,policy_key,version",
+      ignoreDuplicates: true
+    });
 
     if (error) {
       setStatus(error.message);
@@ -101,14 +117,26 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
       return;
     }
 
-    const nextAccepted = new Set(acceptedKeys);
-    rows.forEach((row) => nextAccepted.add(`${row.policy_key}:${row.version}`));
+    // Success is an authoritative read, not just an optimistic UI update.
+    const verified = await readAcceptances();
+    if (verified.error) {
+      setHasVerifiedRead(false);
+      setStatus("Acknowledgments could not be verified. Retry the check.");
+      setIsBusy(false);
+      return;
+    }
+    const nextAccepted = new Set(
+      (verified.data as AcceptanceRow[] | null | undefined)?.map((row) => `${row.policy_key}:${row.version}`) ?? []
+    );
     setAcceptedKeys(nextAccepted);
-    setStatus("Acknowledgments saved.");
+    setCheckedKeys(nextAccepted);
+    setHasVerifiedRead(true);
+    const complete = requiredPilotPolicies.every((policy) => nextAccepted.has(`${policy.key}:${policy.version}`));
+    setStatus(complete ? "Acknowledgments saved." : "Some acknowledgments are still missing. Review them and try again.");
     setIsBusy(false);
   }
 
-  if (!isBusy && missingPolicies.length === 0) {
+  if (hasVerifiedRead && !isBusy && missingPolicies.length === 0) {
     return <>{children}</>;
   }
 
@@ -132,7 +160,7 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={alreadyAccepted || isBusy}
+                  disabled={alreadyAccepted || isBusy || !hasVerifiedRead}
                   onChange={() => togglePolicy(policy.key, policy.version)}
                   className="mt-1 h-5 w-5 rounded border-[#8aa363]"
                 />
@@ -155,11 +183,14 @@ export function PolicyAcceptanceGate({ session, children }: PolicyAcceptanceGate
           <button
             type="button"
             onClick={acceptMissingPolicies}
-            disabled={isBusy || !allRequiredChecked || missingPolicies.length === 0}
+            disabled={isBusy || !hasVerifiedRead || !allRequiredChecked || missingPolicies.length === 0}
             className="rounded-xl bg-[#173b2d] px-6 py-3 text-base font-bold text-white shadow-lg hover:bg-[#102b3a] disabled:opacity-60"
           >
             {isBusy ? "Working..." : "Accept and continue"}
           </button>
+          {!hasVerifiedRead && !isBusy ? (
+            <button type="button" onClick={() => setReadAttempt((value) => value + 1)} className="font-bold underline text-[#173b2d]">Retry acknowledgment check</button>
+          ) : null}
           <p className="text-sm font-semibold text-[#4d5d55]">{status}</p>
         </div>
       </section>

@@ -8,7 +8,7 @@ export default function PilotPage() {
   return (
     <PilotAuthGate>
       {(session) => (
-        <PolicyAcceptanceGate session={session}>
+        <PolicyAcceptanceGate key={session.user.id} session={session}>
           <AdminPortalAccessHub session={session} />
         </PolicyAcceptanceGate>
       )}

@@ -45,7 +45,7 @@ export function TurnstileChallenge({ onToken, resetKey = 0 }: Props) {
   if (!siteKey) return <p className="rounded-xl border border-[#ddb66c]/45 bg-[#fff8e7] p-3 text-sm font-semibold text-[#5f4b1f]">Security check is temporarily unavailable.</p>;
 
   return <div className="rounded-xl border border-[#e1ddd4] bg-[#faf8f3] p-3">
-    <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" onLoad={() => setReady(true)} />
+    <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" strategy="afterInteractive" onReady={() => setReady(true)} />
     <div ref={containerRef} />
   </div>;
 }

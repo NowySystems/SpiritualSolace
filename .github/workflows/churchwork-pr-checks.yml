@@ -33,3 +33,5 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run synthetic:churchwork -- churchwork-pr-boundary.spec.ts
+      - name: Run pilot authentication regression tests
+        run: npx playwright test --config=playwright.pilot-auth-local.config.ts
